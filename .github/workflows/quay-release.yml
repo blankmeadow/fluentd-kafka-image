@@ -1,0 +1,76 @@
+name: Quay image release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      IMAGE: ${{ vars.QUAY_IMAGE }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Validate publication settings
+        if: github.event_name == 'push'
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9_.-]*)?$ || ${#TAG} -gt 128 ]]; then
+            echo "::error::Expected an image tag such as v4.2.4-kafka2-upstream."
+            exit 1
+          fi
+          if [[ ! "$IMAGE" =~ ^quay\.io/[a-z0-9]+([_-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+            echo "::error::Set QUAY_IMAGE to quay.io/<namespace>/<repository> without a tag."
+            exit 1
+          fi
+          if [[ -z "$QUAY_USERNAME" || -z "$QUAY_TOKEN" ]]; then
+            echo "::error::Set the QUAY_USERNAME and QUAY_TOKEN Actions secrets."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Check kafka2 on amd64 and arm64
+        run: |
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" --provenance=false --load \
+              --tag "fluentd-kafka:check-$arch" .
+            docker run --rm --network none --platform "linux/$arch" --entrypoint fluentd \
+              --mount "type=bind,source=$PWD/tests/kafka2.conf,target=/tmp/kafka2.conf,readonly" \
+              "fluentd-kafka:check-$arch" --dry-run -c /tmp/kafka2.conf
+          done
+
+      - name: Log in to Quay
+        if: github.event_name == 'push'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_TOKEN }}
+
+      - name: Publish and verify both platforms
+        if: github.event_name == 'push'
+        run: |
+          ref="$IMAGE:$TAG"
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
+            --tag "$ref" --metadata-file "$RUNNER_TEMP/quay-image.json" --push .
+          digest="$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/quay-image.json")"
+          docker buildx imagetools inspect --raw "$ref" |
+            jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort == ["linux/amd64", "linux/arm64"]'
+          printf 'Published image: `%s`\n\nDigest: `%s@%s`\n' "$ref" "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"

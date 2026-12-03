@@ -24,6 +24,32 @@ docker run --rm --entrypoint fluentd \
 
 `--dry-run` 验证配置能加载插件，不验证 Kafka 网络、认证或消息投递。请使用真实配置另行测试连接。
 
+## 发布到 Quay
+
+在 Quay 创建目标仓库，给用于发布的 [Robot Account](https://docs.quay.io/glossary/robot-accounts.html) 分配目标仓库的 Write 权限。若希望用户匿名拉取，在 Quay 将仓库设置为公开。
+
+在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 配置：
+
+- 变量 `QUAY_IMAGE`，如 `quay.io/<你的命名空间>/fluentd-kafka`，不带标签。
+- Secret `QUAY_USERNAME`，填写完整的 Robot Account 用户名。
+- Secret `QUAY_TOKEN`，填写该账号的 token。
+
+推送 Git 标签后，[Quay image release](.github/workflows/quay-release.yml) 会先在 amd64 和 arm64 上验证 `kafka2`，再把两种架构发布到同一个 Quay 镜像标签。普通提交不会发布镜像。也可以在 Actions 页面手动运行这个工作流，只构建和验证。
+
+```bash
+git tag -a v4.2.4-kafka2-upstream -m 'Fluentd 4.2.4 with Kafka output'
+git push origin v4.2.4-kafka2-upstream
+```
+
+如果手里已经有离线包，可以直接推送。先执行 `skopeo login quay.io`，再执行：
+
+```bash
+./scripts/import-oci.sh fluentd-kafka-v4.2.4-kafka2-upstream-multiarch-oci.tar \
+  quay.io/your-namespace/fluentd-kafka:v4.2.4-kafka2-upstream
+```
+
+升级前保留正在使用的镜像标签或摘要。需要回退时，将 DaemonSet 的镜像改回该版本。
+
 ## Kubernetes 部署
 
 更新 Fluentd DaemonSet 的容器镜像后，在容器的 `env` 中加入以下配置。Kubernetes 会把当前 Pod 所在的节点名注入 `K8S_NODE_NAME`，让 `kubernetes_metadata` 插件只监听本节点的 Pod。
