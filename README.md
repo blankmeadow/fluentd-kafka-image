@@ -6,7 +6,7 @@
 
 - 原始 `v4.2.4` 的多架构索引摘要是 `sha256:1cf5b15f90b3c5bcaea61d32d9f7a730e5049a25f362409766e73dd7e7aebec4`，包含 Linux amd64 和 arm64。
 - 实测原始两个架构均为 Fluentd 1.15.3，且未安装 `fluent-plugin-kafka`。
-- amd64 镜像历史显示，最上层调整了 Elasticsearch 相关 gem，并没有看到安装 Kafka 插件的命令。镜像历史只能提供部分构建线索，不能据此完整还原基础镜像、构建上下文或原始 Dockerfile。详见 [历史调查](docs/history.md)。
+- 逐层比对确认，两个架构均继承自 `quay.io/fluentd_elasticsearch/fluentd:v4.2.4`，并在最上层调整了 Elasticsearch 相关 gem。另已找到 `v3.0.1` 的上游构建源码。详见 [历史调查](docs/history.md)。
 - 本仓库 `Dockerfile` 是基于原始镜像的新派生构建，不是声称找回了原始 Dockerfile。它在锁定的 Quay 原镜像上安装 `fluent-plugin-kafka` 0.19.2，提供 `@type kafka2`。部署时在 Fluentd 的 `<match>` 中选择该输出。插件依赖未全部锁定，因此未来重新构建的内容未必与已有离线包逐字节一致。
 
 ## 构建与验证
