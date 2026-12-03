@@ -2,12 +2,7 @@
 
 基于 `quay.io/fluentd_elasticsearch/fluentd:v4.2.4` 构建 Kafka 输出镜像，支持 Linux amd64 和 arm64。
 
-## 已确认与推测
-
-- 原始 `v4.2.4` 的多架构索引摘要是 `sha256:1cf5b15f90b3c5bcaea61d32d9f7a730e5049a25f362409766e73dd7e7aebec4`，包含 Linux amd64 和 arm64。
-- 实测原始两个架构均为 Fluentd 1.15.3，且未安装 `fluent-plugin-kafka`。
-- 逐层比对确认，两个架构均继承自 `quay.io/fluentd_elasticsearch/fluentd:v4.2.4`，并在最上层调整了 Elasticsearch 相关 gem。另已找到 `v3.0.1` 的上游构建源码。详见 [历史调查](docs/history.md)。
-- 本仓库 `Dockerfile` 直接锁定上游 v4.2.4 的多架构摘要，安装 `fluent-plugin-kafka` 0.19.2，提供 `@type kafka2`。部署时在 Fluentd 的 `<match>` 中选择该输出。上游自带的 Elasticsearch 插件版本是 5.2.4（旧定制镜像曾降到 4.0.7）。插件的间接依赖会在构建时解析，不能保证每次生成逐字节相同的归档。
+镜像内含 Fluentd 1.15.3 和 `fluent-plugin-kafka` 0.19.2。使用 `@type kafka2` 将日志写入 Kafka。
 
 ## 构建与验证
 
@@ -29,7 +24,26 @@ docker run --rm --entrypoint fluentd \
 
 `--dry-run` 验证配置能加载插件，不验证 Kafka 网络、认证或消息投递。请使用真实配置另行测试连接。
 
-## 已生成的离线包
+## Kubernetes 部署
+
+更新 Fluentd DaemonSet 的容器镜像后，在容器的 `env` 中加入以下配置。Kubernetes 会把当前 Pod 所在的节点名注入 `K8S_NODE_NAME`，让 `kubernetes_metadata` 插件只监听本节点的 Pod。
+
+```yaml
+env:
+  - name: K8S_NODE_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: spec.nodeName
+```
+
+在 Fluentd 配置的 `<match>` 中使用 `@type kafka2`，并填入实际的 Kafka broker 和 topic。可以参考 [最小配置](tests/kafka2.conf)。DaemonSet 滚动更新完成后，检查新 Pod 的节点名和启动日志：
+
+```bash
+kubectl -n <命名空间> exec <Fluentd-Pod> -- printenv K8S_NODE_NAME
+kubectl -n <命名空间> logs <Fluentd-Pod>
+```
+
+## 离线导入
 
 基于上游的离线包使用 OCI archive 格式，包含两个架构。将归档和校验文件传到内网后，在安装 Skopeo 并登录仓库的机器上执行：
 
