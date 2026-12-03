@@ -43,15 +43,19 @@ kubectl -n <命名空间> exec <Fluentd-Pod> -- printenv K8S_NODE_NAME
 kubectl -n <命名空间> logs <Fluentd-Pod>
 ```
 
-## 离线导入
+## 离线转运
 
-基于上游的离线包使用 OCI archive 格式，包含两个架构。将归档和校验文件传到内网后，在安装 Skopeo 并登录仓库的机器上执行：
+在外网机器用 Podman 构建并导出 amd64 和 arm64 OCI 归档。macOS 上先运行 `podman machine start`，确保 Podman 虚拟机可以读取仓库目录。如果虚拟机需要代理，可设置 `PODMAN_VM_PROXY` 为虚拟机能访问的代理地址。
 
 ```bash
-sha256sum -c fluentd-kafka-v4.2.4-kafka2-upstream-multiarch-oci.tar.sha256
-skopeo copy --all --format v2s2 \
-  oci-archive:fluentd-kafka-v4.2.4-kafka2-upstream-multiarch-oci.tar:v4.2.4-kafka2-upstream \
-  docker://registry.example.com/project/fluentd-kafka:v4.2.4-kafka2-upstream
+./scripts/export-oci.sh
 ```
 
-对于 HTTP 或非受信任证书的仓库，按实际网络环境设置 `--dest-tls-verify=false`。
+将生成的 `.tar`、`.sha256` 和 `scripts/import-oci.sh` 复制到内网机器的同一个目录。在安装 Skopeo 并登录目标仓库后执行：
+
+```bash
+./import-oci.sh fluentd-kafka-v4.2.4-kafka2-upstream-multiarch-oci.tar \
+  registry.example.com/project/fluentd-kafka:v4.2.4-kafka2-upstream
+```
+
+导入脚本会推送两个架构。如果同目录中有 `.sha256`，脚本会先校验归档。目标仓库默认为 HTTPS。对于 HTTP 仓库，可在命令前加 `TLS_VERIFY=false`。
